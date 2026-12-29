@@ -10,7 +10,7 @@ namespace LassoProcessManager.Models.Rules
         {
             try
             {
-                return process.MainModule.FileName.StartsWith(FolderPath);
+                return process.MainModule?.FileName?.StartsWith(FolderPath) ?? false;
             }
             catch { }
             return false;

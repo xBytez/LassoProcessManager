@@ -27,9 +27,14 @@ namespace ProcessManager.Managers
 
         public void Dispose()
         {
-            if (processStartEvent != null) 
+            if (processStartEvent != null)
             {
                 processStartEvent.EventArrived -= ProcessStartEvent_EventArrived;
+                try
+                {
+                    processStartEvent.Stop();
+                }
+                catch { }
                 processStartEvent.Dispose();
                 processStartEvent = null;
             }
@@ -56,7 +61,10 @@ namespace ProcessManager.Managers
             {
                 foreach (var process in Process.GetProcesses())
                 {
-                    TrySetProcessProfile(process, profile, out string profileName);
+                    using (process)
+                    {
+                        TrySetProcessProfile(process, profile, out string profileName);
+                    }
                 }
             }
 
@@ -76,23 +84,26 @@ namespace ProcessManager.Managers
             var successCount = new Dictionary<string, int>();
             foreach (var process in Process.GetProcesses())
             {
-                var lassoProfile = GetLassoProfileForProcess(process);
-                bool success = TrySetProcessProfile(process, lassoProfile, out string profileName);
-
-                if (success)
+                using (process)
                 {
-                    if (!successCount.ContainsKey(profileName))
+                    var lassoProfile = GetLassoProfileForProcess(process);
+                    bool success = TrySetProcessProfile(process, lassoProfile, out string profileName);
+
+                    if (success)
                     {
-                        successCount[profileName] = 1;
+                        if (!successCount.ContainsKey(profileName))
+                        {
+                            successCount[profileName] = 1;
+                        }
+                        else
+                        {
+                            successCount[profileName]++;
+                        }
                     }
                     else
                     {
-                        successCount[profileName]++;
+                        failCount++;
                     }
-                }
-                else
-                {
-                    failCount++;
                 }
             }
 
@@ -145,7 +156,7 @@ namespace ProcessManager.Managers
 
         private LassoProfile? GetLassoProfileForProcess(Process process)
         {
-            var matchingRule = rules.Where(e => e.IsMatchForRule(process)).FirstOrDefault();
+            var matchingRule = rules.FirstOrDefault(e => e.IsMatchForRule(process));
 
             if (matchingRule is { })
             {
@@ -173,12 +184,34 @@ namespace ProcessManager.Managers
 
         private async void ProcessStartEvent_EventArrived(object sender, EventArrivedEventArgs e)
         {
+            int processId;
+            ManagementBaseObject? newEvent = e.NewEvent;
             try
             {
-                int processId = Convert.ToInt32(e.NewEvent.Properties["ProcessID"].Value);
-                var process = Process.GetProcessById(processId);
+                if (newEvent is null)
+                {
+                    return;
+                }
 
-                LassoProfile lassoProfile = GetLassoProfileForProcess(process);
+                processId = Convert.ToInt32(newEvent.Properties["ProcessID"].Value);
+            }
+            catch
+            {
+                return;
+            }
+            finally
+            {
+                // ManagementBaseObject.Dispose() hides Component.Dispose() with `new` rather than
+                // overriding Dispose(bool), so a `using` statement dispatches to Component.Dispose()
+                // and skips releasing the native IWbemClassObject (dotnet/runtime#117539).
+                newEvent?.Dispose();
+            }
+
+            try
+            {
+                using var process = Process.GetProcessById(processId);
+
+                LassoProfile? lassoProfile = GetLassoProfileForProcess(process);
 
                 if (lassoProfile is not null)
                 {
